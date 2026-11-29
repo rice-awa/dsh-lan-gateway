@@ -103,11 +103,22 @@ export interface UpstreamConnectionSurface {
   authenticatedUrl?(baseUrl: string): string
 }
 
+/**
+ * One entry contributed through `webserver/entry-url`, mirroring the host's
+ * exported `WebEntryUrl`. Declared locally rather than imported: the host
+ * package is not a dependency of this one, and the relay only reads the label
+ * and URL (never `open`).
+ */
 interface WebEntryUrl {
   readonly label: string
   readonly url: string
   readonly open: boolean
 }
+
+/** The label dsh's own token provider gives its entry. */
+const ENTRY_LABEL = 'dsh web'
+/** The query parameter carrying the process launch token. */
+const LAUNCH_TOKEN_PARAM = 'token'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -119,25 +130,66 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
-function upstreamLaunchUrl(ctx: Context, connection: UpstreamConnectionSurface, port: number): string | undefined {
-  const base = new URL(`http://127.0.0.1:${port}`)
-  if (typeof connection.authenticatedUrl === 'function') return connection.authenticatedUrl(base.origin)
-
-  // dsh 0.2.3's token provider contributes to the documented entry collection
-  // event. Collect for this loopback authority on demand, just like WebApp,
-  // without depending on whether startup URLs were printed or opened.
-  const entries: WebEntryUrl[] = []
-  ctx.emit(ctx.webServer, 'webserver/entry-url', base.origin, entries)
+/**
+ * Pick the loopback launch URL out of one `webserver/entry-url` collection.
+ *
+ * The entries come from whichever plugins are loaded, so every field is
+ * treated as untrusted: only the `dsh web` label counts, the URL must name the
+ * exact base origin at its root with no userinfo, and it must carry exactly one
+ * non-empty `token`. The URL is then rebuilt from the base, so a provider that
+ * embeds extra query or path data cannot steer the exchange anywhere else.
+ * Exported for direct unit testing.
+ *
+ * @param baseUrl - the loopback origin the gateway collects for.
+ * @param entries - the entries listeners appended.
+ * @returns the launch URL, or undefined when no entry qualifies.
+ */
+export function launchUrlFromEntries(
+  baseUrl: string,
+  entries: readonly WebEntryUrl[],
+): string | undefined {
+  let base: URL
+  try {
+    base = new URL(baseUrl)
+  } catch {
+    return undefined
+  }
   for (const entry of entries) {
-    if (entry.label !== 'dsh web') continue
-    const url = URL.parse(entry.url)
-    if (!url || url.origin !== base.origin || url.pathname !== '/' || url.username || url.password) continue
-    const tokens = url.searchParams.getAll('token')
+    if (entry.label !== ENTRY_LABEL) continue
+    let url: URL
+    try {
+      url = new URL(entry.url)
+    } catch {
+      continue
+    }
+    if (url.origin !== base.origin || url.pathname !== '/' || url.username !== '' || url.password !== '') continue
+    const tokens = url.searchParams.getAll(LAUNCH_TOKEN_PARAM)
     const token = tokens[0]
-    if (tokens.length !== 1 || !token) continue
-    base.searchParams.set('token', token)
+    if (tokens.length !== 1 || token === undefined || token === '') continue
+    base.searchParams.set(LAUNCH_TOKEN_PARAM, token)
     return base.href
   }
+  return undefined
+}
+
+/**
+ * The launch-token URL the shared-session relay exchanges, for one dsh port.
+ *
+ * Older bases expose it on the `connection` service. Since dsh 0.2.3 they
+ * contribute it to the documented entry collection event instead; collect for
+ * this loopback authority on demand, just like WebApp does at startup, without
+ * depending on whether startup URLs were printed or opened.
+ */
+export function upstreamLaunchUrl(
+  ctx: Context,
+  connection: UpstreamConnectionSurface,
+  port: number,
+): string | undefined {
+  const base = new URL(`http://127.0.0.1:${port}`)
+  if (typeof connection.authenticatedUrl === 'function') return connection.authenticatedUrl(base.origin)
+  const entries: WebEntryUrl[] = []
+  ctx.emit(ctx.webServer, 'webserver/entry-url', base.origin, entries)
+  return launchUrlFromEntries(base.origin, entries)
 }
 
 /** One command result returned to the model. */
@@ -846,6 +898,9 @@ export function apply(ctx: Context, config: ConfigRefs): void {
       port: cfg.gatewayPort,
       tls: tlsStatusLine(cfg),
       upstreamSessionAvailable,
+      // Why the last exchange failed, when the relay is attached but unable to
+      // hold a session. Coarse reason only: never the launch URL or its token.
+      relayError: gateway?.upstreamFailure() ?? null,
       passwordSet: state.password !== undefined,
       lastError: lastError ?? null,
     }
@@ -997,6 +1052,7 @@ export function apply(ctx: Context, config: ConfigRefs): void {
       const cfg = desiredConfig()
       const dshPort = cfg.dshTargetPort ?? ctx.webServer.port
       const encrypted = cfg.tlsEnabled || cfg.trustedTerminator !== undefined
+      const relayFailure = gateway?.upstreamFailure()
       return {
         ok: true,
         message:
@@ -1007,6 +1063,7 @@ export function apply(ctx: Context, config: ConfigRefs): void {
           + `\n- session epoch: ${state.sessionEpoch}`
           + `\n- signed-out sessions still held: ${Object.keys(state.revokedSessions ?? {}).length} (each drops when its own cookie would have expired)`
           + `\n- upstream session relay: ${upstreamSessionAvailable ? 'active (dsh browser-session auth present)' : 'absent (older dsh base)'}`
+          + (relayFailure !== undefined ? `\n- relay last failure: ${relayFailure}` : '')
           + `\n- ingress: ${cfg.tlsEnabled ? `TLS (${tlsStatusLine(cfg)})` : cfg.trustedTerminator !== undefined ? `trusted proxy (${cfg.trustedTerminator}, ${resolveSecureCookies(cfg) ? 'TLS' : 'plaintext'} browser ingress)` : encrypted ? 'encrypted' : cfg.allowInsecurePlaintext ? 'PLAINTEXT (explicit allowInsecurePlaintext)' : 'plaintext — will not start'}`
           + `\n- session cookie: ${cfg.cookieName}, ${cfg.cookieMaxAgeDays}d, ${resolveSecureCookies(cfg) ? 'Secure' : 'no Secure attribute (plaintext browser ingress)'}`
           + (manualOverride !== undefined && !settingsAttached

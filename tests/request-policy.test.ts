@@ -8,6 +8,7 @@
 
 import { describe, expect, it } from 'vitest'
 import {
+  isCrossSiteHomepageNavigation,
   isCrossSiteRequest,
   isLoopbackAuthority,
   isLoopbackHost,
@@ -271,6 +272,25 @@ describe('upstreamRequestHeaders', () => {
     expect(out.referer).toBe(referer)
   })
 
+  it('drops a Referer that names the browser-facing gateway authority', () => {
+    // After the Host rewrite this Referer names a host upstream never sees, and
+    // a plugin checking same-origin would refuse the request. Dropping it is
+    // the fix for that; the mismatched case above stays for their own checks.
+    const out = upstreamRequestHeaders(
+      { host: 'gw.example', referer: 'https://gw.example/settings' },
+      opts,
+    )
+    expect(out.referer).toBeUndefined()
+  })
+
+  it('drops a same-authority Referer when the proxy keeps :443 in Host', () => {
+    const out = upstreamRequestHeaders(
+      { host: 'gw.example:443', referer: 'https://gw.example/settings' },
+      opts,
+    )
+    expect(out.referer).toBeUndefined()
+  })
+
   it('drops caller-supplied forwarding headers instead of relaying a forgeable claim', () => {
     const out = upstreamRequestHeaders(
       {
@@ -338,6 +358,54 @@ describe('upstreamRequestHeaders', () => {
       { dshPort: 3080, keepUpgrade: false, upstreamCookie: '' },
     )
     expect(out.cookie).toBe('ui=1')
+  })
+
+  it('forwards sec-fetch-site unchanged on every ordinary request', () => {
+    const out = upstreamRequestHeaders(
+      { host: 'h:1', 'sec-fetch-site': 'same-origin' },
+      opts,
+    )
+    expect(out['sec-fetch-site']).toBe('same-origin')
+  })
+
+  it('drops sec-fetch-site only on an admitted PWA homepage navigation', () => {
+    // dsh 0.2.3 refuses the marker itself, so the one request the gateway
+    // admitted under the narrower document rule must not carry it upstream.
+    const out = upstreamRequestHeaders(
+      { host: 'h:1', 'sec-fetch-site': 'cross-site' },
+      { dshPort: 3080, keepUpgrade: false, homepageNavigation: true },
+    )
+    expect(out['sec-fetch-site']).toBeUndefined()
+  })
+})
+
+describe('isCrossSiteHomepageNavigation', () => {
+  const launch = {
+    origin: undefined,
+    'sec-fetch-site': 'cross-site',
+    'sec-fetch-mode': 'navigate',
+    'sec-fetch-dest': 'document',
+  } as const
+
+  it('admits only the bare homepage document navigation', () => {
+    expect(isCrossSiteHomepageNavigation({ method: 'GET', headers: { ...launch } }, '/')).toBe(true)
+  })
+
+  it('refuses other paths, query-bearing URLs, methods and destinations', () => {
+    expect(isCrossSiteHomepageNavigation({ method: 'GET', headers: { ...launch } }, '/?x=1')).toBe(false)
+    expect(isCrossSiteHomepageNavigation({ method: 'GET', headers: { ...launch } }, '/api/chat')).toBe(false)
+    expect(isCrossSiteHomepageNavigation({ method: 'POST', headers: { ...launch } }, '/')).toBe(false)
+    expect(isCrossSiteHomepageNavigation({ method: 'GET', headers: { ...launch, 'sec-fetch-dest': 'iframe' } }, '/'))
+      .toBe(false)
+    expect(isCrossSiteHomepageNavigation({ method: 'GET', headers: { ...launch, 'sec-fetch-mode': 'cors' } }, '/'))
+      .toBe(false)
+  })
+
+  it('requires the cross-site marker and an absent Origin', () => {
+    expect(isCrossSiteHomepageNavigation({ method: 'GET', headers: { ...launch, 'sec-fetch-site': 'same-origin' } }, '/'))
+      .toBe(false)
+    expect(isCrossSiteHomepageNavigation({ method: 'GET', headers: { ...launch, origin: 'https://other.example' } }, '/'))
+      .toBe(false)
   })
 })
 

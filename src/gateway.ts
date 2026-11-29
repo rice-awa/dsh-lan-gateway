@@ -219,6 +219,16 @@ export class LanGateway {
     })
   }
 
+  /**
+   * The shared-session relay's most recent acquisition failure, when this
+   * listener uses a relay. Exposed for status output: a relay that is attached
+   * but unable to acquire would otherwise answer 502 to every forwarded request
+   * while the status still reads "relay active".
+   */
+  upstreamFailure(): string | undefined {
+    return this.config.upstreamSession?.lastFailure?.()
+  }
+
   /** The address actually bound, for logs and status (never a claim about it). */
   boundAddress(): string {
     const address = this.server.address()
@@ -582,7 +592,7 @@ export class LanGateway {
     const source = this.sourceOf(req)
 
     const refuse = (status: number): void => {
-      socket.write(`HTTP/1.1 ${status} ${http.STATUS_CODES[status]}\r\nConnection: close\r\n\r\n`)
+      socket.write(`HTTP/1.1 ${status} ${http.STATUS_CODES[status] ?? 'Error'}\r\nConnection: close\r\n\r\n`)
       socket.destroy()
     }
 

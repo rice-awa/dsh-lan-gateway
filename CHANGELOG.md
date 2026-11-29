@@ -1,5 +1,13 @@
 # 更新日志
 
+## 0.8.2
+
+- 修正 `Origin` / `Referer` 的权威比较：Host 按来源 URL 的协议解析，反向代理保留 `Host: example.com:443` 时不再把浏览器发来的同源请求误判为跨站。`originMatchesHost` 现在与 dsh 自身的 `isSameAuthorityOrigin` 采用同一套端口归一化规则。
+- 上游会话中继的日志 sink 抛错不再能把一次失败的换取变成未处理的 rejection；`cookie()` 的「不抛异常」约定因此不再依赖日志实现。
+- `/lan-gateway/config` 快照与 `lan_gateway status` 增加 `relayError` / `relay last failure`，报告最近一次换取失败的原因（仅粗粒度原因，不含启动令牌），消除「状态显示中继已启用、所有转发请求却返回 502」的排障盲区。
+- 入口 URL 的筛选抽成可单测的 `launchUrlFromEntries`，补齐 label、origin、path、userinfo、token 数量与非法输入等用例；实现改用 `new URL` + try/catch，去掉对 `URL.parse` 的 Node 版本依赖。
+- README 安全模型同步两处现状：中继的启动令牌来源（dsh 0.2.3 起改为 `webserver/entry-url`），以及已安装 PWA 首页导航的 `sec-fetch-site` 例外。
+
 ## 0.8.1
 
 - 修复 [#7](https://github.com/rice-awa/dsh-lan-gateway/issues/7)：开启 LAN 免密后，安卓 Chrome 安装的 PWA 可以从主屏幕打开。仅放行无 `Origin` 的 `GET /` 顶层文档导航，不放宽 API、写请求、管理路由或 WebSocket 的围栏。

@@ -7,6 +7,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   classifySource,
+  originMatchesHost,
   parseCidr,
   parseIpv4,
   RateLimiter,
@@ -110,6 +111,32 @@ describe('classifySource', () => {
     expect(classifySource(undefined)).toBe('internet')
     expect(classifySource('')).toBe('internet')
     expect(classifySource('garbage')).toBe('internet')
+  })
+})
+
+describe('originMatchesHost', () => {
+  it('matches an origin whose scheme-default port the browser omitted', () => {
+    expect(originMatchesHost('https://gw.example', 'gw.example')).toBe(true)
+    expect(originMatchesHost('http://gw.example', 'gw.example:80')).toBe(true)
+    // A reverse proxy may keep `:443` in Host while the browser leaves it out
+    // of the Origin; parsing Host as plain http would report a false mismatch.
+    expect(originMatchesHost('https://gw.example', 'gw.example:443')).toBe(true)
+  })
+
+  it('matches a full Referer by its authority, ignoring path and query', () => {
+    expect(originMatchesHost('https://gw.example/settings?tab=a', 'gw.example')).toBe(true)
+  })
+
+  it('rejects a different authority', () => {
+    expect(originMatchesHost('http://gw.example', 'gw.example:8080')).toBe(false)
+    expect(originMatchesHost('https://gw.example', 'other.example')).toBe(false)
+    expect(originMatchesHost('https://gw.example:8443', 'gw.example')).toBe(false)
+  })
+
+  it('rejects an absent or unparseable value', () => {
+    expect(originMatchesHost(undefined, 'gw.example')).toBe(false)
+    expect(originMatchesHost('https://gw.example', undefined)).toBe(false)
+    expect(originMatchesHost('null', 'gw.example')).toBe(false)
   })
 })
 

@@ -199,18 +199,25 @@ export function verifySession(
 }
 
 /**
- * Whether a browser Origin header names the same authority (hostname:port) as
- * a request Host header. Both sides run through WHATWG URL parsing so case and
- * an implicit scheme-default port never decide the match — the comparison the
- * gateway uses to tell same-origin browser requests from cross-site ones.
- * @param origin - the `Origin` header value, or undefined.
+ * Whether a browser Origin (or Referer) names the same authority (hostname:port)
+ * as a request Host header. Both sides run through WHATWG URL parsing so case
+ * and an implicit scheme-default port never decide the match — the comparison
+ * the gateway uses to tell same-origin browser requests from cross-site ones.
+ *
+ * The Host is parsed under the *origin's* scheme, not a fixed `http:`, because a
+ * default port only disappears under the scheme it defaults to. A browser omits
+ * `:443` from an `https:` Origin, while a reverse proxy may still pass
+ * `Host: example.com:443`; parsing that Host as `http:` would keep the port and
+ * report a mismatch, which the CSRF fence reads as a cross-site request.
+ * @param origin - the `Origin` (or full `Referer`) header value, or undefined.
  * @param host - the `Host` header value, or undefined.
  * @returns true only when both parse and name the same host[:port].
  */
 export function originMatchesHost(origin: string | undefined, host: string | undefined): boolean {
   if (origin === undefined || host === undefined) return false
   try {
-    return new URL(origin).host === new URL(`http://${host}`).host
+    const originUrl = new URL(origin)
+    return originUrl.host === new URL(`${originUrl.protocol}//${host}`).host
   } catch {
     return false
   }
