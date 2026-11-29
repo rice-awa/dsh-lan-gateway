@@ -822,6 +822,24 @@ describe('LanGateway end-to-end against a fake upstream', () => {
     }
   })
 
+  it('removes the gateway Referer before forwarding a same-origin plugin read', async () => {
+    const upstream = await createUpstream()
+    const { gateway, port } = await startGateway(await authedState(), upstream)
+    try {
+      const jar = cookieJar((await login(port, 'correct horse battery')).headers)
+      await req(port, 'GET', '/__ap/state', {
+        cookie: jar,
+        extra: { host: 'gateway.example', referer: 'https://gateway.example/settings' },
+      })
+      expect(upstream.seen[0]?.headers).toMatchObject({ host: `127.0.0.1:${upstream.port}` })
+      expect(upstream.seen[0]?.headers.referer).toBeUndefined()
+      expect(upstream.seen[0]?.headers.origin).toBeUndefined()
+    } finally {
+      await gateway.close()
+      await upstream.close()
+    }
+  })
+
   it('does not relay client-supplied forwarding headers upstream', async () => {
     const upstream = await createUpstream()
     const { gateway, port } = await startGateway(await authedState(), upstream, { source: 'internet' })

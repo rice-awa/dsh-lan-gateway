@@ -265,6 +265,12 @@ describe('upstreamRequestHeaders', () => {
     expect(out.origin).toBeUndefined()
   })
 
+  it('preserves a mismatched Referer for upstream same-origin checks', () => {
+    const referer = 'https://other.example/settings'
+    const out = upstreamRequestHeaders({ host: 'gw.example', referer }, opts)
+    expect(out.referer).toBe(referer)
+  })
+
   it('drops caller-supplied forwarding headers instead of relaying a forgeable claim', () => {
     const out = upstreamRequestHeaders(
       {
