@@ -409,6 +409,9 @@ describe('upstream browser session', () => {
         expect(unavailable.status).toBe(502)
         await unavailable.text()
         expect(requests).toEqual([])
+        // Status output explains the blanket 502 instead of only saying the
+        // relay service is attached.
+        expect((await h.get()).body['relayError']).toBe('launch URL unavailable')
       }
 
       ready = true
@@ -417,6 +420,7 @@ describe('upstream browser session', () => {
       expect(await response.text()).toBe('authenticated upstream')
       expect(response.headers.getSetCookie()).toEqual([])
       expect(requests).toEqual(['/?token=launch-token', '/'])
+      expect((await h.get()).body['relayError']).toBeNull()
     } finally {
       await new Promise<void>(resolve => upstream.close(() => resolve()))
     }

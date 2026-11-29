@@ -155,6 +155,56 @@ describe('UpstreamSessionRelay', () => {
     expect(await relay.cookie()).toBe(`${name}=v1.rotated.sig`)
     expect(upstream.seen).toHaveLength(2)
   })
+
+  it('reports why an acquisition failed and clears the reason on success', async () => {
+    upstream = await fakeUpstream()
+    let url: string | undefined
+    const relay = new UpstreamSessionRelay({
+      port: upstream.port,
+      authority: upstream.authority,
+      authenticatedUrl: () => url,
+    })
+
+    expect(relay.lastFailure()).toBeUndefined()
+    expect(await relay.cookie()).toBeUndefined()
+    expect(relay.lastFailure()).toBe('launch URL unavailable')
+
+    url = `http://${upstream.authority}/?token=launch-token`
+    expect(await relay.cookie()).toMatch(/^dsh-auth-/)
+    expect(relay.lastFailure()).toBeUndefined()
+  })
+
+  it('reports an exchange that yielded no session cookie', async () => {
+    upstream = await fakeUpstream({ outcome: 'other' })
+    const relay = relayFor(upstream)
+
+    expect(await relay.cookie()).toBeUndefined()
+    expect(relay.lastFailure()).toBe('token exchange produced no session')
+  })
+
+  it('does not reject when the log sink itself throws', async () => {
+    // The interface promises cookie() never throws; a failed acquisition used
+    // to be able to escape as an unhandled rejection, which took the host down.
+    const fake = await fakeUpstream()
+    upstream = fake
+    let available = false
+    const relay = new UpstreamSessionRelay({
+      port: fake.port,
+      authority: fake.authority,
+      authenticatedUrl: () => {
+        if (!available) throw new Error('provider exploded')
+        return `http://${fake.authority}/?token=launch-token`
+      },
+      log: () => { throw new Error('sink exploded') },
+    })
+
+    await expect(relay.cookie()).resolves.toBeUndefined()
+    expect(relay.lastFailure()).toBe('launch URL provider threw')
+
+    available = true
+    await expect(relay.cookie()).resolves.toMatch(/^dsh-auth-/)
+    expect(relay.lastFailure()).toBeUndefined()
+  })
 })
 
 describe('UpstreamSessionRelay logging', () => {

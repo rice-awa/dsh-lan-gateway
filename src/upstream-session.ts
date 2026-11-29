@@ -46,6 +46,12 @@ export interface UpstreamSession {
   cookie(): Promise<string | undefined>
   /** Forget a session upstream rejected, so the next request re-acquires. */
   invalidate(): void
+  /**
+   * The most recent acquisition failure, or undefined after a success. For
+   * status output only: never contains the launch URL, its token, or any part
+   * of the session credential.
+   */
+  lastFailure?(): string | undefined
 }
 
 export interface UpstreamSessionRelayOptions {
@@ -210,6 +216,12 @@ export class UpstreamSessionRelay implements UpstreamSession {
   private readonly log: (message: string) => void
   private held: HeldCookie | undefined
   private inflight: Promise<string | undefined> | undefined
+  /**
+   * Why the last acquisition produced no fresh session. Kept so status output
+   * can distinguish "relay attached" from "relay attached but every exchange
+   * fails". Deliberately a coarse reason, never a URL or a credential.
+   */
+  private failure: string | undefined
 
   constructor(options: UpstreamSessionRelayOptions) {
     this.port = options.port
@@ -227,9 +239,27 @@ export class UpstreamSessionRelay implements UpstreamSession {
     return Date.now() < held.expiresAt - 60_000
   }
 
+  /**
+   * Write one log line, swallowing a failing sink. `cookie()` documents that it
+   * never throws; a logger that throws must not turn a failed acquisition into
+   * an unhandled rejection, which is exactly how a missing provider used to
+   * take the host web process down.
+   */
+  private logLine(message: string): void {
+    try {
+      this.log(message)
+    } catch {
+      /* a broken sink must not change relay behaviour */
+    }
+  }
+
   invalidate(): void {
-    if (this.held !== undefined) this.log('invalidating held session (upstream rejected it)')
+    if (this.held !== undefined) this.logLine('invalidating held session (upstream rejected it)')
     this.held = undefined
+  }
+
+  lastFailure(): string | undefined {
+    return this.failure
   }
 
   async cookie(): Promise<string | undefined> {
@@ -242,7 +272,8 @@ export class UpstreamSessionRelay implements UpstreamSession {
     const pending = this.doExchange()
       .catch(() => {
         // Provider errors may contain the full launch URL. Never log them.
-        this.log('upstream session acquisition threw; keeping current session')
+        this.failure = 'launch URL provider threw'
+        this.logLine('upstream session acquisition threw; keeping current session')
         return this.held?.header
       })
       .finally(() => { this.inflight = undefined })
@@ -257,18 +288,21 @@ export class UpstreamSessionRelay implements UpstreamSession {
       // is mid-restart). Keep whatever is held: returning undefined here would
       // forward with no cookie at all and draw a 401 upstream, which is worse
       // than riding a session that is probably still valid.
-      this.log('authenticatedUrl() returned undefined; keeping current session')
+      this.failure = 'launch URL unavailable'
+      this.logLine('authenticatedUrl() returned undefined; keeping current session')
       return this.held?.header
     }
     // Log only the path: the URL carries the launch token in its query string,
     // and that token is a bearer credential for the upstream harness.
-    this.log(`acquiring session from ${pathOf(url)}`)
-    const result = await exchange(url, this.authority, this.port, this.log)
+    this.logLine(`acquiring session from ${pathOf(url)}`)
+    const result = await exchange(url, this.authority, this.port, message => this.logLine(message))
     if (result !== undefined) {
       this.held = result
-      this.log('session acquired and cached')
+      this.failure = undefined
+      this.logLine('session acquired and cached')
     } else {
-      this.log('exchange failed; keeping current session')
+      this.failure = 'token exchange produced no session'
+      this.logLine('exchange failed; keeping current session')
     }
     // On a transient failure keep whatever session is still held rather than
     // dropping to anonymous.
