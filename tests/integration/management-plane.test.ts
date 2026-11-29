@@ -21,6 +21,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EventEmitter } from 'node:events'
+import { createServer as createHttpServer } from 'node:http'
 import { mkdtempSync, rmSync } from 'node:fs'
 import type { AddressInfo } from 'node:net'
 import { createServer } from 'node:net'
@@ -144,7 +145,11 @@ type RouteHandler = (req: unknown, res: unknown) => void | Promise<void>
  */
 function harness(
   config: GatewayConfig,
-  options: { settings?: boolean; connection?: boolean } = {},
+  options: {
+    settings?: boolean
+    connection?: 'legacy' | 'entry-event'
+    entryUrls?: (base: string) => Array<{ label: string; url: string; open: boolean }>
+  } = {},
 ): Harness {
   const routes = new Map<string, RouteHandler>()
   const logs: string[] = []
@@ -212,13 +217,16 @@ function harness(
       volatileListeners.add(listener)
       return () => { volatileListeners.delete(listener) }
     },
+    emit(_source: unknown, event: string, base: string, entries: Array<{ label: string; url: string; open: boolean }>) {
+      if (event === 'webserver/entry-url') entries.push(...(options.entryUrls?.(base) ?? []))
+    },
     inject(names: string[], callback: (child: unknown) => void) {
       const child: Record<string, unknown> = { logger: ctx.logger, effect }
       if (options.settings === true) child['settings'] = provider
-      if (options.connection === true) {
-        child['connection'] = {
-          authenticatedUrl: (base: string) => `${base}/?token=launch-token`,
-        }
+      if (options.connection !== undefined) {
+        child['connection'] = options.connection === 'legacy'
+          ? { authenticatedUrl: (base: string) => `${base}/?token=launch-token` }
+          : {}
       }
       if (names.every(name => child[name] !== undefined)) callback(child)
       return () => {}
@@ -360,6 +368,60 @@ function start(config: GatewayConfig, options: Parameters<typeof harness>[1] = {
 }
 
 const PASSWORD = 'correct-horse-battery'
+
+describe('upstream browser session', () => {
+  it.each(['legacy', 'entry-event'] as const)('relays a session with the %s provider', async (connection) => {
+    const requests: string[] = []
+    const upstream = createHttpServer((req, res) => {
+      const path = req.url ?? ''
+      requests.push(path)
+      if (path === '/?token=launch-token') {
+        res.writeHead(303, { 'set-cookie': 'dsh-auth-test=upstream; Max-Age=604800', location: '/' })
+        res.end()
+      } else if (req.headers.cookie === 'dsh-auth-test=upstream') {
+        res.end('authenticated upstream')
+      } else {
+        res.writeHead(401).end()
+      }
+    })
+    await new Promise<void>(resolve => upstream.listen(0, '127.0.0.1', resolve))
+
+    try {
+      const port = await freePort()
+      let ready = false
+      const h = start(baseConfig({
+        gatewayPort: port,
+        dshTargetPort: (upstream.address() as AddressInfo).port,
+        lanPasswordless: true,
+      }), {
+        connection,
+        entryUrls: base => [
+          { label: 'dsh web', url: 'https://other.example/?token=other', open: true },
+          ...(ready ? [{ label: 'dsh web', url: `${base}/?token=launch-token`, open: true }] : []),
+        ],
+      })
+      await h.run({ command: 'set-password', password: PASSWORD })
+      expect((await h.run({ command: 'enable' })).ok).toBe(true)
+
+      const open = () => fetch(`http://127.0.0.1:${port}/`, { signal: AbortSignal.timeout(2000) })
+      if (connection === 'entry-event') {
+        const unavailable = await open()
+        expect(unavailable.status).toBe(502)
+        await unavailable.text()
+        expect(requests).toEqual([])
+      }
+
+      ready = true
+      const response = await open()
+      expect(response.status).toBe(200)
+      expect(await response.text()).toBe('authenticated upstream')
+      expect(response.headers.getSetCookie()).toEqual([])
+      expect(requests).toEqual(['/?token=launch-token', '/'])
+    } finally {
+      await new Promise<void>(resolve => upstream.close(() => resolve()))
+    }
+  })
+})
 
 describe('the Settings card save path', () => {
   it('stores only the submitted key, leaving unedited and unknown ones alone', async () => {

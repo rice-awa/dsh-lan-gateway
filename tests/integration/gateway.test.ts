@@ -264,6 +264,9 @@ describe('LanGateway end-to-end against a fake upstream', () => {
       const launched = await req(port, 'GET', '/', { extra: launch })
       expect(launched.status).toBe(200)
       expect(launched.body).toBe('UPSTREAM')
+      // dsh 0.2.3 also rejects this marker, so the admitted navigation must not
+      // relay it after the gateway has applied the narrower document rule.
+      expect(upstream.seen[0]?.headers['sec-fetch-site']).toBeUndefined()
 
       for (const path of ['/api/chat', '/?view=other', '/lan-gateway/config']) {
         expect((await req(port, 'GET', path, { extra: launch })).status).toBe(403)
@@ -753,6 +756,25 @@ describe('LanGateway end-to-end against a fake upstream', () => {
       const rejected = await req(port, 'GET', '/', { cookie: jar })
       expect(rejected.status).toBe(401)
       expect(invalidate).toHaveBeenCalledTimes(1)
+    } finally {
+      await gateway.close()
+      await upstream.close()
+    }
+  })
+
+  it('returns 502 on a WebSocket upgrade when the configured relay has no session', async () => {
+    const upstream = await createUpstream()
+    const { gateway, port } = await startGateway(await authedState(), upstream, {
+      source: 'lan',
+      lanPasswordless: true,
+      upstreamSession: { cookie: async () => undefined, invalidate() {} },
+    })
+    const onUpgrade = vi.fn((_req: http.IncomingMessage, socket: net.Socket) => socket.destroy())
+    upstream.server.on('upgrade', onUpgrade)
+    try {
+      const response = await rawUpgrade(port, '/api/remote.mux', { origin: `http://127.0.0.1:${port}` })
+      expect(response).toMatch(/^HTTP\/1\.1 502 Bad Gateway/)
+      expect(onUpgrade).not.toHaveBeenCalled()
     } finally {
       await gateway.close()
       await upstream.close()

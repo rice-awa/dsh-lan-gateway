@@ -10,7 +10,7 @@ const manifest = JSON.parse(
   readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
 ) as Manifest
 
-const SUPPORTED_LINES = ['^0.2.0-rc.1', '^0.2.1-rc.1', '^0.2.2-rc.1'] as const
+const SUPPORTED_LINES = ['^0.2.0-rc.1', '^0.2.1-rc.1', '^0.2.2-rc.1', '^0.2.3-alpha.2'] as const
 
 // dsh 0.2.0 skips a bundle whose peer ranges reject the runtime, and dsh 0.2.1
 // may consult engines.dsh instead. Both fields must name every supported line.

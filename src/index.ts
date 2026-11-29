@@ -99,14 +99,44 @@ export interface WebServerSurface {
 
 /** Minimal surface of the dsh client-connection service (session-capable bases). */
 export interface UpstreamConnectionSurface {
-  /** A root URL for the upstream origin carrying the process launch token. */
-  authenticatedUrl(baseUrl: string): string
+  /** Older dsh versions expose the launch URL on Connection itself. */
+  authenticatedUrl?(baseUrl: string): string
+}
+
+interface WebEntryUrl {
+  readonly label: string
+  readonly url: string
+  readonly open: boolean
 }
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
     webServer: WebServerSurface
     connection: UpstreamConnectionSurface
+  }
+  interface Events {
+    'webserver/entry-url'(baseUrl: string, entries: WebEntryUrl[]): void
+  }
+}
+
+function upstreamLaunchUrl(ctx: Context, connection: UpstreamConnectionSurface, port: number): string | undefined {
+  const base = new URL(`http://127.0.0.1:${port}`)
+  if (typeof connection.authenticatedUrl === 'function') return connection.authenticatedUrl(base.origin)
+
+  // dsh 0.2.3's token provider contributes to the documented entry collection
+  // event. Collect for this loopback authority on demand, just like WebApp,
+  // without depending on whether startup URLs were printed or opened.
+  const entries: WebEntryUrl[] = []
+  ctx.emit(ctx.webServer, 'webserver/entry-url', base.origin, entries)
+  for (const entry of entries) {
+    if (entry.label !== 'dsh web') continue
+    const url = URL.parse(entry.url)
+    if (!url || url.origin !== base.origin || url.pathname !== '/' || url.username || url.password) continue
+    const tokens = url.searchParams.getAll('token')
+    const token = tokens[0]
+    if (tokens.length !== 1 || !token) continue
+    base.searchParams.set('token', token)
+    return base.href
   }
 }
 
@@ -765,19 +795,18 @@ export function apply(ctx: Context, config: ConfigRefs): void {
   })
 
   // A session-capable dsh base exposes the `connection` service (0.1.2+). The
-  // presence of that service both (a) tells the fail-closed guard that the base
-  // itself authenticates and (b) supplies the launch-token URL the shared-session
-  // relay exchanges. Optional: on an older base the callback never runs, the
-  // gateway forwards without a relay, and lanPasswordless stays refused.
+  // presence of that service tells the start guard that the base authenticates.
+  // The relay gets a launch URL from Connection on old bases and from the
+  // token provider's entry collection on new ones. Without Connection the
+  // gateway still requires its own login and lanPasswordless stays refused.
   ctx.inject(['connection'], (ccx) => {
     const generation = ++connectionGeneration
     upstreamSessionAvailable = true
     ctx.logger.info('dsh-lan-gateway: connection service attached; upstream session relay enabled')
     makeRelay = (dshPort) => new UpstreamSessionRelay({
       port: dshPort,
-      authenticatedUrl: () => ccx.connection.authenticatedUrl(`http://127.0.0.1:${dshPort}`),
-      // The relay never throws, so a failing exchange is otherwise invisible
-      // and looks exactly like a base with no browser sessions.
+      authenticatedUrl: () => upstreamLaunchUrl(ctx, ccx.connection, dshPort),
+      // Explain exchange failures server-side without exposing credentials.
       log: (message) => ctx.logger.info(`dsh-lan-gateway relay: ${message}`),
     })
     ccx.effect(() => () => {

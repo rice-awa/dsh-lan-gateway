@@ -220,6 +220,23 @@ describe('UpstreamSessionRelay logging', () => {
     expect(fake.seen).toHaveLength(1)
   })
 
+  it('contains a throwing URL provider and allows the next acquisition to succeed', async () => {
+    const fake = await fakeUpstream()
+    upstream = fake
+    let available = false
+    const lines: string[] = []
+    const relay = loggingRelay(fake, () => {
+      if (!available) throw new Error('private-launch-url')
+      return `http://${fake.authority}/?token=launch-token`
+    }, lines)
+
+    await expect(relay.cookie()).resolves.toBeUndefined()
+    expect(lines.join('\n')).not.toContain('private-launch-url')
+    expect(fake.seen).toHaveLength(0)
+    available = true
+    await expect(relay.cookie()).resolves.toMatch(/^dsh-auth-.*=v1\.payload\.sig$/)
+  })
+
   it('logs an invalidation only when a session was actually held', async () => {
     const fake = await fakeUpstream()
     upstream = fake

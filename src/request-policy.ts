@@ -205,9 +205,8 @@ export function sameSiteAllowed(req: RequestHead, upgrade: boolean): boolean {
   return true
 }
 
-/** The HTTP relay alone admits installed-PWA launches after the session gate. */
-export function httpRelayAllowed(req: RequestHead, url: string): boolean {
-  if (sameSiteAllowed(req, false)) return true
+/** The HTTP relay alone admits this navigation after the session gate. */
+export function isCrossSiteHomepageNavigation(req: RequestHead, url: string): boolean {
   // Android Chrome can label a home-screen launch cross-site. Only admit the
   // bare entry document: other paths and query-bearing URLs (including dsh's
   // token exchange) keep the normal fence, as does any explicit Origin.
@@ -267,6 +266,8 @@ export interface UpstreamRequestOptions {
   dshPort: number
   /** Keep the WebSocket handshake's Connection/Upgrade headers. */
   keepUpgrade: boolean
+  /** The gateway admitted an installed-PWA homepage navigation. */
+  homepageNavigation?: boolean
   /** The shared upstream session to ride, when the relay holds one. */
   upstreamCookie?: string | undefined
 }
@@ -292,6 +293,9 @@ export function upstreamRequestHeaders(
   if (typeof out.referer === 'string' && originMatchesHost(out.referer, headers.host)) {
     delete out.referer
   }
+  // Newer dsh versions reject the browser's cross-site marker themselves.
+  // Only drop it on the bare document navigation already admitted above.
+  if (options.homepageNavigation) delete out['sec-fetch-site']
   delete out['proxy-connection']
   if (!options.keepUpgrade) {
     delete out.connection
