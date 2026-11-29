@@ -53,13 +53,13 @@ import {
 } from './login.ts'
 import {
   downstreamResponseHeaders,
+  isCrossSiteHomepageNavigation,
   isLoopbackAuthority,
   isOwnedPath,
   loginOriginAllowed,
   pathOf,
   requiresLogin,
   sameSiteAllowed,
-  httpRelayAllowed,
   sessionCookie,
   upgradeResponseHeaders,
   upstreamRequestHeaders,
@@ -406,13 +406,14 @@ export class LanGateway {
       return
     }
 
-    if (!httpRelayAllowed(req, url)) {
+    const homepageNavigation = isCrossSiteHomepageNavigation(req, url)
+    if (!homepageNavigation && !sameSiteAllowed(req, false)) {
       res.writeHead(403, this.securityHeaders())
       res.end('forbidden')
       return
     }
 
-    await this.relayHttp(req, res, url)
+    await this.relayHttp(req, res, url, homepageNavigation)
   }
 
   /** Handle the login GET form / POST submission. */
@@ -534,24 +535,21 @@ export class LanGateway {
     res.end()
   }
 
-  /** The shared upstream session's cookie value, if the relay holds one. */
-  private async upstreamCookie(): Promise<string | undefined> {
-    return this.config.upstreamSession === undefined
-      ? undefined
-      : this.config.upstreamSession.cookie()
-  }
-
   /** Forward an HTTP request to dsh, replaying the shared upstream session. */
-  private async relayHttp(req: http.IncomingMessage, res: http.ServerResponse, url: string): Promise<void> {
+  private async relayHttp(req: http.IncomingMessage, res: http.ServerResponse, url: string, homepageNavigation: boolean): Promise<void> {
     const session = this.config.upstreamSession
-    const relayed = await this.upstreamCookie()
+    const relayed = await session?.cookie()
+    if (session !== undefined && relayed === undefined) {
+      res.writeHead(502, this.securityHeaders())
+      res.end('upstream authentication unavailable')
+      return
+    }
     const headers = upstreamRequestHeaders(req.headers, {
       dshPort: this.config.dshPort,
       keepUpgrade: false,
+      homepageNavigation,
       upstreamCookie: relayed,
     })
-    const attached = relayed !== undefined
-
     const proxyReq = http.request({
       host: '127.0.0.1',
       port: this.config.dshPort,
@@ -562,7 +560,7 @@ export class LanGateway {
       // A 401 while we relayed an upstream session means upstream revoked it
       // (secret/epoch change on its side): drop our copy so the next request
       // re-acquires through the launch-token exchange.
-      if (attached && session !== undefined && proxyRes.statusCode === 401) {
+      if (session !== undefined && proxyRes.statusCode === 401) {
         session.invalidate()
       }
       res.writeHead(proxyRes.statusCode ?? 502, downstreamResponseHeaders(proxyRes.headers))
@@ -584,7 +582,7 @@ export class LanGateway {
     const source = this.sourceOf(req)
 
     const refuse = (status: number): void => {
-      socket.write(`HTTP/1.1 ${status} ${status === 401 ? 'Unauthorized' : 'Forbidden'}\r\nConnection: close\r\n\r\n`)
+      socket.write(`HTTP/1.1 ${status} ${http.STATUS_CODES[status]}\r\nConnection: close\r\n\r\n`)
       socket.destroy()
     }
 
@@ -619,9 +617,14 @@ export class LanGateway {
       socket.destroy()
     }
 
-    const relayed = await this.upstreamCookie()
+    const session = this.config.upstreamSession
+    const relayed = await session?.cookie()
     if (!this.stillAdmitted(socket)) {
       retire()
+      return
+    }
+    if (session !== undefined && relayed === undefined) {
+      refuse(502)
       return
     }
     const headers = upstreamRequestHeaders(req.headers, {

@@ -1,5 +1,11 @@
 # 更新日志
 
+## 0.8.1
+
+- 修复 [#7](https://github.com/rice-awa/dsh-lan-gateway/issues/7)：开启 LAN 免密后，安卓 Chrome 安装的 PWA 可以从主屏幕打开。仅放行无 `Origin` 的 `GET /` 顶层文档导航，不放宽 API、写请求、管理路由或 WebSocket 的围栏。
+- 修复 [#8](https://github.com/rice-awa/dsh-lan-gateway/issues/8)：转发时清理指向网关自身的 `Referer`，避免 dsh-agent-profiles 等插件在 `Host` 改写后误报跨站；保留不匹配的 `Referer`，供上游继续判定。
+- 修复 [#9](https://github.com/rice-awa/dsh-lan-gateway/issues/9)：兼容 dsh 0.2.3-alpha.2 起的登录会话中继。沿用旧版 `connection.authenticatedUrl`，新版使用 dsh 的入口 URL 事件；换取失败且无现成上游会话时返回 502，不再中断宿主 Web 进程。
+
 ## 0.8.0
 
 配置页改用 dsh 原生插件前端 UI，并适配 dsh 0.2.2-rc.1。

@@ -17,9 +17,8 @@
  * not multi-user authorization, and upstream (which holds the secret) remains
  * the actual authority over what the session may do.
  *
- * The relay is a no-op on a base without browser sessions: acquisition fails
- * and `cookie()` returns undefined, so the gateway simply forwards without a
- * session cookie exactly as it did against an older dsh.
+ * Failed acquisition returns undefined when there is no held session. A
+ * gateway configured with the relay then fails that request closed.
  *
  * @module @riceawa/dsh-lan-gateway/upstream-session
  */
@@ -240,9 +239,13 @@ export class UpstreamSessionRelay implements UpstreamSession {
 
   private acquire(): Promise<string | undefined> {
     if (this.inflight !== undefined) return this.inflight
-    const pending = this.doExchange().finally(() => {
-      this.inflight = undefined
-    })
+    const pending = this.doExchange()
+      .catch(() => {
+        // Provider errors may contain the full launch URL. Never log them.
+        this.log('upstream session acquisition threw; keeping current session')
+        return this.held?.header
+      })
+      .finally(() => { this.inflight = undefined })
     this.inflight = pending
     return pending
   }
