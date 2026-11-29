@@ -59,6 +59,7 @@ import {
   pathOf,
   requiresLogin,
   sameSiteAllowed,
+  httpRelayAllowed,
   sessionCookie,
   upgradeResponseHeaders,
   upstreamRequestHeaders,
@@ -405,7 +406,7 @@ export class LanGateway {
       return
     }
 
-    if (!sameSiteAllowed(req, false)) {
+    if (!httpRelayAllowed(req, url)) {
       res.writeHead(403, this.securityHeaders())
       res.end('forbidden')
       return
