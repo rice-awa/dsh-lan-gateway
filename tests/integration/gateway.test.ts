@@ -235,12 +235,50 @@ describe('LanGateway end-to-end against a fake upstream', () => {
       source: 'internet',
     })
     try {
-      const res = await req(port2, 'GET', '/')
+      const res = await req(port2, 'GET', '/', { extra: {
+        'sec-fetch-site': 'cross-site',
+        'sec-fetch-mode': 'navigate',
+        'sec-fetch-dest': 'document',
+      } })
       expect(res.status).toBe(302)
       expect(upstream2.seen).toHaveLength(0)
     } finally {
       await gw2.close()
       await upstream2.close()
+    }
+  })
+
+  it('allows an installed PWA to open the bare homepage without relaxing the same-site fence', async () => {
+    const upstream = await createUpstream()
+    const { gateway, port } = await startGateway(await authedState(), upstream, {
+      lanPasswordless: true,
+      source: 'lan',
+    })
+    const launch = {
+      'sec-fetch-site': 'cross-site',
+      'sec-fetch-mode': 'navigate',
+      'sec-fetch-dest': 'document',
+    }
+
+    try {
+      const launched = await req(port, 'GET', '/', { extra: launch })
+      expect(launched.status).toBe(200)
+      expect(launched.body).toBe('UPSTREAM')
+
+      for (const path of ['/api/chat', '/?view=other', '/lan-gateway/config']) {
+        expect((await req(port, 'GET', path, { extra: launch })).status).toBe(403)
+      }
+      expect((await req(port, 'POST', '/', { extra: launch })).status).toBe(403)
+      expect((await req(port, 'POST', LOGOUT, { extra: launch })).status).toBe(403)
+      expect((await req(port, 'POST', LOGIN, { extra: launch })).status).toBe(403)
+      expect((await req(port, 'GET', '/', { extra: { ...launch, 'sec-fetch-dest': 'iframe' } })).status).toBe(403)
+      expect((await req(port, 'GET', '/', { extra: { ...launch, 'sec-fetch-mode': 'cors' } })).status).toBe(403)
+      expect((await req(port, 'GET', '/', { extra: launch, origin: 'https://other.example' })).status).toBe(403)
+      expect(await rawUpgrade(port, '/', launch)).toMatch(/^HTTP\/1\.1 403 /)
+      expect(upstream.seen).toHaveLength(1)
+    } finally {
+      await gateway.close()
+      await upstream.close()
     }
   })
 

@@ -205,6 +205,21 @@ export function sameSiteAllowed(req: RequestHead, upgrade: boolean): boolean {
   return true
 }
 
+/** The HTTP relay alone admits installed-PWA launches after the session gate. */
+export function httpRelayAllowed(req: RequestHead, url: string): boolean {
+  if (sameSiteAllowed(req, false)) return true
+  // Android Chrome can label a home-screen launch cross-site. Only admit the
+  // bare entry document: other paths and query-bearing URLs (including dsh's
+  // token exchange) keep the normal fence, as does any explicit Origin.
+  const headers = req.headers
+  return url === '/'
+    && req.method === 'GET'
+    && headers.origin === undefined
+    && headers['sec-fetch-site'] === 'cross-site'
+    && headers['sec-fetch-mode'] === 'navigate'
+    && headers['sec-fetch-dest'] === 'document'
+}
+
 /**
  * The fence on the login POST. Issuing a session is as much a state change as
  * retiring one — and a cross-site form post burns the victim's source address
