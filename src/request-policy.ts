@@ -286,6 +286,12 @@ export function upstreamRequestHeaders(
   if (typeof out.origin === 'string') {
     out.origin = `http://127.0.0.1:${options.dshPort}`
   }
+  // A same-authority Referer names the browser-facing host, not the rewritten
+  // upstream. Drop it without discarding a mismatched Referer that an upstream
+  // plugin may rely on to reject a request.
+  if (typeof out.referer === 'string' && originMatchesHost(out.referer, headers.host)) {
+    delete out.referer
+  }
   delete out['proxy-connection']
   if (!options.keepUpgrade) {
     delete out.connection
