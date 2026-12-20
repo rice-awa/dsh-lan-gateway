@@ -1,5 +1,13 @@
 # 更新日志
 
+## 0.9.0
+
+适配 dsh 0.3.0-rc.2。开发依赖整体升到 `0.3.0-rc.2`（`@deepseek-ai/cordis` 4.2.1、`cordis-plugin-loader` 1.2.1、`cosmokit` 1.10.1、`schemastery` 3.20.1，客户端 React 19.3 / `@types/react` 19.3），补齐 0.3 新拆出的 `@deepseek-ai/dsh-error` 开发依赖。`engines.dsh` 与 `dsh-settings` / `dsh-tools` peer 扩展为 `^0.2.0-rc.1 || ^0.2.1-rc.1 || ^0.2.2-rc.1 || ^0.2.3-alpha.2 || ^0.3.0-rc.2`；0.3.0-rc.2 与 0.2.3-alpha.2 都能通过 dsh 自身的 `evaluatePluginCompatibility`（0.1.7 仍被拒绝）。
+
+**React 19 与客户端模块契约。** dsh 0.2.3-alpha.2 起 Web 客户端运行 React 19，`ui-slots` / `ui-primitives` / `ui-dockkit` 改为 `immediately` 动态插件，0.3.0 推荐 `<包名>/client` 说明符。卡片的源码对 `ui-slots` / `ui-primitives` 只做类型导入，运行时只用 `require('react')`、`require('react/jsx-runtime')` 与 `require('@deepseek-ai/dsh-client-ui-primitives')`；0.3.0 仍把根包名解析到同一份客户端导出，因此这里保留根名，避免破坏 0.2.0–0.2.2 的共享模块表。卡片没有使用 React 19 移除的 API，`plugins.bundle.config`、`configForms`、设置表单与工具注册接口在 0.3.0-rc.2 上均保持兼容，`src/` 一行未改。dsh 0.3.0 本身要求 Node 24.22.3。
+
+**验证。** `pnpm typecheck`、`pnpm build` 与全量 259 项测试在 0.3.0-rc.2 依赖下通过；`tests/compatibility.test.ts` 的声明行扩为五条。构建产物 `lib/client.js` 的外部依赖仍是上述三项。
+
 ## 0.8.2
 
 - 修正 `Origin` / `Referer` 的权威比较：Host 按来源 URL 的协议解析，反向代理保留 `Host: example.com:443` 时不再把浏览器发来的同源请求误判为跨站。`originMatchesHost` 现在与 dsh 自身的 `isSameAuthorityOrigin` 采用同一套端口归一化规则。

@@ -6,7 +6,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/DeepSeek%20Harness-4d6bfe?logo=deepseek&logoColor=fff&style=flat-square" alt="DeepSeek Harness" />
-  <img src="https://img.shields.io/badge/version-0.8.2-2b7fff?style=flat-square" alt="version 0.8.2" />
+  <img src="https://img.shields.io/badge/version-0.9.0-2b7fff?style=flat-square" alt="version 0.9.0" />
   <img src="https://img.shields.io/badge/TLS-8b5cf6?logo=lock&logoColor=fff&style=flat-square" alt="TLS" />
   <img src="https://img.shields.io/github/license/rice-awa/dsh-lan-gateway?style=flat-square" alt="MIT license" />
   <a href="https://awesome-dsh-plugin.com"><img src="https://awesome-dsh-plugin.com/badge.svg" alt="awesome · DSH plugin" /></a>
@@ -14,7 +14,7 @@
 
 `dsh web` 明确拒绝 `--host 0.0.0.0`，以免把远程代码执行暴露到网络。本插件的做法是让 dsh 继续只绑 `127.0.0.1`，另起一个反向代理监听未指定地址（双栈，IPv4 与 IPv6 客户端都可接入），转发到 loopback 端口并改写 `Host` / `Origin`。
 
-默认拒绝：loopback、LAN、公网三种来源都要先在网关登录页取得 HMAC 会话 cookie，LAN 免密需要显式打开 `lanPasswordless`，默认关闭。底座要求 **dsh 0.2.0 / 0.2.1 / 0.2.2，或 0.2.3-alpha.2 起的 0.2.3 版本**。`engines.dsh` 与 `@deepseek-ai/dsh-*` peer 范围都声明了这些版本；0.1.7 及更早版本不再支持。网关在进程内中继一条共享上游会话，上游自身的授权仍然把关每个请求，网关只决定谁可以使用这条会话。
+默认拒绝：loopback、LAN、公网三种来源都要先在网关登录页取得 HMAC 会话 cookie，LAN 免密需要显式打开 `lanPasswordless`，默认关闭。底座要求 **dsh 0.2.0 / 0.2.1 / 0.2.2，0.2.3-alpha.2 起的 0.2.3，或 0.3.0-rc.2 起的 0.3.0 版本**。`engines.dsh` 与 `@deepseek-ai/dsh-*` peer 范围都声明了这些版本；0.1.7 及更早版本不再支持。网关在进程内中继一条共享上游会话，上游自身的授权仍然把关每个请求，网关只决定谁可以使用这条会话。
 
 dsh 0.2.1 的 `--host` 可以绑定单个本机网卡地址（通配地址仍被拒绝），`--tls-cert` / `--tls-key` 可直接提供 HTTPS。网关的定位不变：它负责通配监听、登录门禁与自签名证书，并始终向 `127.0.0.1` 转发。若改用 dsh 自己的 `--host` 直接绑定网卡，请关闭网关——两者不要同时使用。
 
@@ -46,7 +46,7 @@ cd dsh-lan-gateway
 pnpm install
 pnpm build          # host → lib/index.js
 pnpm build:client   # client → lib/client.js
-pnpm test           # 216 项
+pnpm test           # 259 项
 ```
 
 仓库里还有一个 [lan-gateway](skills/lan-gateway.md) 技能，安装后可直接在 dsh 对话里说「设置网关密码为 …」「开启远程访问」，agent 会调用 `lan_gateway` 工具完成，密码以参数传入，不写入配置，也不回显。改密码也可以不走模型：在本机打开 **Plugins** 页的「LAN 网关」卡片，直接填两次新密码覆盖（见下「登录密码」）。安装方式见 [INSTALL.md](INSTALL.md#for-agents完整安装流程)。

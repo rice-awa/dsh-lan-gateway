@@ -4,7 +4,7 @@ const PLUGIN_ID = '@riceawa/dsh-lan-gateway'
 
 /**
  * Module specifiers the dsh web shell shares into its frozen module table
- * (dsh 0.2's `PLATFORM_MODULES`: React, Cordis, and the static UI libraries).
+ * (dsh 0.2/0.3's shared module table: React, Cordis, and the UI libraries).
  * The browser half only ever requires `react`/`react/jsx-runtime`; the rest are
  * listed so a future value import from them stays external instead of being
  * bundled into the plugin.
