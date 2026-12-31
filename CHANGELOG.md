@@ -1,5 +1,12 @@
 # 更新日志
 
+## 0.10.0
+
+- 适配 DeepSeek Harness 0.4.0 系列：扩展 `engines.dsh` 和 DSH peer 范围到 `^0.4.0-alpha.1`，保留已有 0.2/0.3 声明。支持 0.4.0 的 alpha、RC 及正式版范围，不声明 0.4.1 预发布版兼容。
+- 开发依赖升级到 dsh 0.4.0-rc.2、Cordis 4.3.0、Schemastery 3.21.0，仍使用宿主提供的模块；网关业务逻辑和默认拒绝安全策略不变。
+- 发布流程新增 main 的手动发版入口（版本与 tag 必须一致，不移动已有 tag），npm 和 GitHub Release 共用一次打包的产物。
+- 验证：类型检查、260 项自动化测试、host/client 构建通过。在真实 DSH 0.4.0 的 alpha.1–alpha.3、rc.1–rc.2 隔离配置下安装候选 tgz，检查启动、未登录拒绝、TLS 登录、上游会话中继及插件配置页；未发起真实模型请求。
+
 ## 0.9.0
 
 适配 dsh 0.3.0-rc.2。开发依赖整体升到 `0.3.0-rc.2`（`@deepseek-ai/cordis` 4.2.1、`cordis-plugin-loader` 1.2.1、`cosmokit` 1.10.1、`schemastery` 3.20.1，客户端 React 19.3 / `@types/react` 19.3），补齐 0.3 新拆出的 `@deepseek-ai/dsh-error` 开发依赖。`engines.dsh` 与 `dsh-settings` / `dsh-tools` peer 扩展为 `^0.2.0-rc.1 || ^0.2.1-rc.1 || ^0.2.2-rc.1 || ^0.2.3-alpha.2 || ^0.3.0-rc.2`；0.3.0-rc.2 与 0.2.3-alpha.2 都能通过 dsh 自身的 `evaluatePluginCompatibility`（0.1.7 仍被拒绝）。

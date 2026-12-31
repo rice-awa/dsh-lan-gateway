@@ -4,17 +4,17 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-A DeepSeek Harness (dsh) plugin: `@riceawa/dsh-lan-gateway`. `dsh web` hard-refuses `--host 0.0.0.0`, so dsh keeps binding `127.0.0.1` and this plugin runs its own reverse-proxy gateway on the unspecified address (dual-stack), rewriting `Host`/`Origin` back to loopback. Since 0.5.0 the model is default-deny (hardening for QVD-2026-57410): every source, loopback included, must present a gateway session, and against a session-capable dsh base the gateway relays one shared upstream browser session so upstream authorization still gates every request. Dev dependencies pin dsh 0.3.0-rc.2: `engines.dsh` and the `@deepseek-ai/dsh-*` peers both declare `^0.2.0-rc.1 || ^0.2.1-rc.1 || ^0.2.2-rc.1 || ^0.2.3-alpha.2 || ^0.3.0-rc.2`, so all five declared lines load; 0.1.7 and earlier are no longer supported.
+A DeepSeek Harness (dsh) plugin: `@riceawa/dsh-lan-gateway`. `dsh web` hard-refuses `--host 0.0.0.0`, so dsh keeps binding `127.0.0.1` and this plugin runs its own reverse-proxy gateway on the unspecified address (dual-stack), rewriting `Host`/`Origin` back to loopback. Since 0.5.0 the model is default-deny (hardening for QVD-2026-57410): every source, loopback included, must present a gateway session, and against a session-capable dsh base the gateway relays one shared upstream browser session so upstream authorization still gates every request. Dev dependencies pin dsh 0.4.0-rc.2: `engines.dsh` and the `@deepseek-ai/dsh-*` peers both declare `^0.2.0-rc.1 || ^0.2.1-rc.1 || ^0.2.2-rc.1 || ^0.2.3-alpha.2 || ^0.3.0-rc.2 || ^0.4.0-alpha.1`, so the previously supported lines remain declared; 0.1.7 and earlier are no longer supported.
 
 ## Commands
 
-pnpm is the package manager (`packageManager` field, pnpm@11.20.0). Node 22 in CI (build/test only; the dsh 0.3.0 runtime itself requires Node 24.22.3); builds target es2024.
+pnpm is the package manager (`packageManager` field, pnpm@11.20.0). Node 24 in CI (DSH 0.4.0 requires Node 24.22.3 or later in the 24.x line, or Node 26.13.1+); builds target es2024.
 
 ```bash
 pnpm install
 pnpm build        # tsdown: builds BOTH bundles (host lib/index.js + client lib/client.js)
 pnpm typecheck    # two tsconfigs, both must pass
-pnpm test         # vitest run, 259 tests
+pnpm test         # vitest run, 260 tests
 npx vitest run tests/gateway.test.ts   # one file
 npx vitest run -t "rate limit"         # one test by name
 ```
@@ -57,7 +57,7 @@ WebSocket upgrades run the same gates through `handleUpgrade`, and each upgraded
 
 ### Invariants that span files
 
-- **Compatibility is declared in both `engines.dsh` and the dsh peers.** dsh 0.2.0's boot evaluator reads only the `@deepseek-ai/dsh-*` peer ranges; a bundle whose peers do not admit the runtime is skipped into `skippedBundles` without failing the boot, so narrowing a peer range silently removes the gateway and its card. dsh 0.2.1 versions may instead evaluate `engines.dsh` first and, when present, let it alone decide. Both fields therefore carry `^0.2.0-rc.1 || ^0.2.1-rc.1 || ^0.2.2-rc.1 || ^0.2.3-alpha.2 || ^0.3.0-rc.2`; the explicit union is necessary because plain semver treats `0.2.1-rc.1` as outside `^0.2.0-rc.1` unless prereleases are included.
+- **Compatibility is declared in both `engines.dsh` and the dsh peers.** dsh 0.2.0's boot evaluator reads only the `@deepseek-ai/dsh-*` peer ranges; a bundle whose peers do not admit the runtime is skipped into `skippedBundles` without failing the boot, so narrowing a peer range silently removes the gateway and its card. dsh 0.2.1 versions may instead evaluate `engines.dsh` first and, when present, let it alone decide. Both fields therefore carry `^0.2.0-rc.1 || ^0.2.1-rc.1 || ^0.2.2-rc.1 || ^0.2.3-alpha.2 || ^0.3.0-rc.2 || ^0.4.0-alpha.1`; the explicit union is necessary because plain semver treats `0.2.1-rc.1` as outside `^0.2.0-rc.1` unless prereleases are included.
 - **A config save answers before the listener reconciles.** The card can be served *through* the gateway on a loopback authority, so the restart a save triggers resets the listener relaying that save's own response. `/lan-gateway/config` therefore writes the response first and reconciles afterwards, `snapshot()` reports `running` optimistically as the saved `enabled`, and `LanGateway.close()` drains in-flight HTTP responses for `CLOSE_GRACE_MS` before force-closing (upgraded sockets still close immediately). A failed start is observable as `lastError` on the next read, not on the save response.
 - **Path decisions use `pathOf`, forwarding uses the raw `req.url`.** `pathOf` applies WHATWG normalization (dot-segment collapsing) and strips trailing slashes, matching how dsh's router resolves the request. Any new owned-path or route test must go through `pathOf`; a raw-string prefix test disagrees with dsh on `/foo/../lan-gateway/config`.
 - **Config vs state.** Everything in `Config` is safe to appear in `--dump-config`; the cookie-signing secret and scrypt password hash live only in `state.json`. Never move a secret into the schema — which is why the card changes the password over its own `/lan-gateway/password` route (same loopback/same-origin fence as the config route, set-only: clearing stops the listener and stays a tool command) instead of adding a settings key, and why the snapshot answers `passwordSet` as a boolean and never the hash, the salt, or the length.
@@ -96,4 +96,4 @@ Intra-repo imports carry the `.ts` extension (`allowImportingTsExtensions`), and
 
 README.md, CHANGELOG.md, INSTALL.md and `docs/` are Chinese; source comments, identifiers, and commit subjects are English. Version history belongs in CHANGELOG.md, not README — the README keeps the current version only in its badge. `docs/security/` holds the three security audit rounds; `docs/review/` holds the architecture reviews — `architecture-review-2026-09-19.md` is the one whose C1–C6 / D1–D14 findings 0.5.5 closed, so it is a historical record of that round, not a live defect list. Keep `AGENTS.md` byte-identical to this file.
 
-Release: push a `v*` tag → `.github/workflows/release.yml` verifies the tag matches `package.json`, runs typecheck and tests, publishes through npm Trusted Publishing (GitHub OIDC, no `NPM_TOKEN`), then creates the GitHub Release with the packed tgz. A version bump therefore means `package.json`, CHANGELOG.md, and the README badge together.
+Release: push a `v*` tag (or run Release manually on main with the matching tag) → `.github/workflows/release.yml` verifies the tag matches `package.json`, runs typecheck and tests, publishes through npm Trusted Publishing (GitHub OIDC, no `NPM_TOKEN`), then creates the GitHub Release with the packed tgz. A version bump therefore means `package.json`, CHANGELOG.md, and the README badge together.

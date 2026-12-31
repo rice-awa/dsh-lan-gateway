@@ -1,6 +1,7 @@
 # Release automation for @riceawa/dsh-lan-gateway.
 #
-# Pushing a `v*` tag verifies the tree, publishes the package to npm through
+# Pushing a `v*` tag (or manually releasing a verified main commit) verifies
+# the tree, publishes the package to npm through
 # Trusted Publishing (GitHub OIDC — no NPM_TOKEN secret), and then opens a GitHub
 # Release carrying the packed tarball. The Release is created only after npm
 # accepts the version, so a failed publish leaves no half-finished release.
@@ -21,6 +22,12 @@ on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag matching package.json (vX.Y.Z)'
+        required: true
+        type: string
 
 # `id-token: write` is what Trusted Publishing exchanges for a short-lived npm
 # credential; `contents: write` is what creates the Release.
@@ -29,7 +36,7 @@ permissions:
   id-token: write
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
@@ -49,7 +56,7 @@ jobs:
       - name: Install Node
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: pnpm
 
       # Trusted Publishing needs the OIDC-capable npm CLI (>= 11.5.1); the one
@@ -62,13 +69,23 @@ jobs:
 
       # A tag that disagrees with package.json would publish the wrong version.
       - name: Check the tag against package.json
+        id: version
+        env:
+          MANUAL_TAG: ${{ inputs.tag }}
         run: |
           declared="v$(node -p "require('./package.json').version")"
-          if [ "$declared" != "$GITHUB_REF_NAME" ]; then
-            echo "::error::tag $GITHUB_REF_NAME does not match package.json ($declared)"
-            exit 1
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::Manual releases must target main"; exit 1; }
+            tag="$MANUAL_TAG"
+          else
+            tag="$GITHUB_REF_NAME"
           fi
-          echo "releasing $GITHUB_REF_NAME"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] && [ "$declared" = "$tag" ] || {
+            echo "::error::Requested tag does not match package.json ($declared)"
+            exit 1
+          }
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "releasing $tag"
 
       - name: Typecheck
         run: pnpm typecheck
@@ -76,20 +93,38 @@ jobs:
       - name: Test
         run: pnpm test
 
-      # Publishes the built package: `prepack` runs tsdown, so lib/ ships even
-      # though it is gitignored.
-      - name: Publish to npm
-        run: npm publish --access public --provenance
-
-      # Pack separately for the Release asset; `pnpm pack` runs prepack too.
+      # Pack once; publish and attach this exact tarball.
       - name: Pack the tarball
         run: pnpm pack
+
+      # The GITHUB_TOKEN tag push does not start a second workflow. A manual
+      # release keeps its exact tested commit, and never moves an existing tag.
+      - name: Create tag for manual release
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          existing=$(git ls-remote origin "refs/tags/$TAG" "refs/tags/$TAG^{}")
+          if [ -n "$existing" ]; then
+            git fetch --no-tags origin "refs/tags/$TAG"
+            [ "$(git rev-parse 'FETCH_HEAD^{commit}')" = "$GITHUB_SHA" ] || {
+              echo "::error::Tag points to a different commit"
+              exit 1
+            }
+          else
+            git push origin "$GITHUB_SHA:refs/tags/$TAG"
+          fi
+
+      - name: Publish to npm
+        run: npm publish ./riceawa-dsh-lan-gateway-*.tgz --access public --provenance
 
       - name: Create the GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag }}
         run: |
-          gh release create "$GITHUB_REF_NAME" \
-            --title "$GITHUB_REF_NAME" \
+          gh release create "$TAG" \
+            --verify-tag \
+            --title "$TAG" \
             --generate-notes \
             ./riceawa-dsh-lan-gateway-*.tgz

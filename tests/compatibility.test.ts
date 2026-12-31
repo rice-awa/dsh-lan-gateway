@@ -16,6 +16,7 @@ const SUPPORTED_LINES = [
   '^0.2.2-rc.1',
   '^0.2.3-alpha.2',
   '^0.3.0-rc.2',
+  '^0.4.0-alpha.1',
 ] as const
 
 // dsh 0.2.0 skips a bundle whose peer ranges reject the runtime, and dsh 0.2.1+
